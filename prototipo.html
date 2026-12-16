@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<!--
+COMO FUNCIONA (para quem está avaliando) — Controle de Portaria v2
+Sou o Ian Pinheiro e estou aprendendo a criar soluções com IA. Este app é uma
+inspiração de estudo para um problema real: portarias que ainda anotam saída e
+retorno de veículos no papel. Não é produto terminado e nada está à venda.
+
+Método, em linguagem simples:
+- Cada veículo está em um de dois estados: "na base" ou "fora agora".
+- Registrar saída cria um movimento aberto com o horário atual; registrar
+  retorno fecha o movimento e calcula a duração (retorno − saída).
+- O semáforo de tempo fora compara os minutos fora com dois limites
+  configuráveis: abaixo do 1º limite = verde; do 1º até o 2º (inclusive) =
+  amarelo; acima do 2º = vermelho. Padrão 1h/4h: 59min verde, 60min amarelo,
+  240min amarelo, 241min vermelho.
+- Proteções contra erro de toque: confirmação com a placa antes de gravar,
+  trava de ~1s no botão, "Desfazer" por 10s e PIN nas ações sensíveis.
+- Privacidade: tudo fica no localStorage deste aparelho. Sem login, sem
+  servidor, sem nuvem. Produto genérico, sem vínculo com nenhum órgão.
+-->
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#0f766e">
+<title>Controle de Portaria</title>
+<style>
+:root{--bg:#f4f6f5;--card:#ffffff;--ink:#14201d;--muted:#5b6b66;--line:#dfe7e3;--brand:#0f766e;--brand-ink:#ffffff;--green:#15803d;--green-bg:#dcfce7;--yellow:#b45309;--yellow-bg:#fef3c7;--red:#b91c1c;--red-bg:#fee2e2;--chip:#eef4f1;--radius:16px}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0d1513;--card:#16211e;--ink:#e8f1ed;--muted:#9db3ab;--line:#26362f;--chip:#1d2c27;--green-bg:#14351f;--yellow-bg:#3a2c10;--red-bg:#3d1717}}
+:root[data-theme="dark"]{--bg:#0d1513;--card:#16211e;--ink:#e8f1ed;--muted:#9db3ab;--line:#26362f;--chip:#1d2c27;--green-bg:#14351f;--yellow-bg:#3a2c10;--red-bg:#3d1717}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink);font-size:16px}
+header{position:sticky;top:0;background:var(--brand);color:var(--brand-ink);padding:14px 16px;z-index:5}
+header h1{margin:0;font-size:20px}
+header p{margin:4px 0 0;font-size:13px;opacity:.92}
+main{max-width:640px;margin:0 auto;padding:14px 14px 90px}
+.counters{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:6px 0 14px}
+.counter{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:14px;text-align:center}
+.counter b{display:block;font-size:34px;line-height:1}
+.counter span{color:var(--muted);font-size:13px}
+.search{width:100%;padding:13px 14px;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink);font-size:16px;margin-bottom:14px}
+h2{font-size:15px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin:18px 2px 8px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:14px;margin-bottom:10px}
+.card .row{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
+.card .name{font-weight:700;font-size:17px}
+.card .meta{color:var(--muted);font-size:13px;margin-top:2px}
+.badge{font-size:12px;font-weight:700;padding:4px 10px;border-radius:999px;white-space:nowrap}
+.badge.green{background:var(--green-bg);color:var(--green)}
+.badge.yellow{background:var(--yellow-bg);color:var(--yellow)}
+.badge.red{background:var(--red-bg);color:var(--red)}
+.badge.base{background:var(--chip);color:var(--muted)}
+.elapsed{font-size:22px;font-weight:800;margin:6px 0 2px}
+button{font:inherit;border:0;border-radius:12px;padding:13px 16px;font-weight:700;cursor:pointer;min-height:48px}
+button:disabled{opacity:.55}
+.btn-main{background:var(--brand);color:var(--brand-ink);width:100%;margin-top:10px}
+.btn-soft{background:var(--chip);color:var(--ink);width:100%;margin-top:8px}
+.btn-danger{background:var(--red);color:#fff;width:100%;margin-top:8px}
+.btn-small{padding:9px 12px;min-height:40px;font-size:14px;width:auto;margin:0}
+.empty{color:var(--muted);text-align:center;padding:18px 8px}
+nav.tabs{position:fixed;bottom:0;left:0;right:0;background:var(--card);border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(4,1fr);z-index:6}
+nav.tabs button{background:none;color:var(--muted);border-radius:0;font-size:13px;padding:10px 4px}
+nav.tabs button.active{color:var(--brand);box-shadow:inset 0 3px 0 var(--brand)}
+.modal-back{position:fixed;inset:0;background:rgba(0,0,0,.55);display:none;align-items:flex-end;justify-content:center;z-index:10}
+.modal-back.open{display:flex}
+.modal{background:var(--card);color:var(--ink);width:100%;max-width:560px;max-height:92vh;overflow:auto;border-radius:20px 20px 0 0;padding:18px}
+.modal h3{margin:0 0 6px;font-size:19px}
+.modal p{color:var(--muted);margin:4px 0 10px}
+label{display:block;font-size:13px;font-weight:700;color:var(--muted);margin:12px 0 4px}
+input,select{width:100%;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);font-size:16px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+.chips button{background:var(--chip);color:var(--ink);padding:9px 12px;min-height:40px;font-size:14px}
+.chips button.sel{background:var(--brand);color:#fff}
+.toast{position:fixed;left:14px;right:14px;bottom:76px;background:#14201d;color:#fff;border-radius:12px;padding:12px 14px;display:none;justify-content:space-between;gap:10px;align-items:center;z-index:20}
+.toast.show{display:flex}
+.toast button{background:#fff;color:#14201d;padding:8px 12px;min-height:38px}
+.hist-item{padding:10px 2px;border-bottom:1px solid var(--line)}
+.hist-item:last-child{border-bottom:0}
+.filters{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.filters button{background:var(--chip);color:var(--ink);padding:9px 12px;min-height:40px;font-size:14px}
+.filters button.sel{background:var(--brand);color:#fff}
+.chart{display:flex;align-items:flex-end;gap:3px;height:90px;margin:10px 0 4px}
+.chart div{flex:1;background:var(--brand);border-radius:3px 3px 0 0;min-height:2px}
+.chart-labels{display:flex;gap:3px;font-size:9px;color:var(--muted)}
+.chart-labels span{flex:1;text-align:center}
+footer{color:var(--muted);font-size:12px;text-align:center;padding:16px}
+.sig{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-top:26px}
+.sig div{border-top:1px solid var(--ink);padding-top:6px;font-size:12px;color:var(--muted);text-align:center}
+@media print{nav.tabs,header .no-print,.toast,.btn-main,.btn-soft,.btn-danger,.search,.filters{display:none!important}body{background:#fff;color:#000}.card{border:1px solid #999}main{padding-bottom:10px}}
+</style>
+</head>
+<body>
+<header>
+  <h1>🚗 Controle de Portaria</h1>
+  <p>Funciona offline • dados só neste aparelho • ferramenta genérica e independente, sem vínculo com nenhum órgão</p>
+</header>
+<main>
+  <section id="view-painel">
+    <div class="counters">
+      <div class="counter"><b id="count-fora">0</b><span>Fora agora</span></div>
+      <div class="counter"><b id="count-base">0</b><span>Na base</span></div>
+    </div>
+    <input class="search" id="search" type="search" placeholder="Buscar por nome ou placa…" aria-label="Buscar veículo">
+    <h2>Fora agora</h2>
+    <div id="list-fora"></div>
+    <h2>Na base</h2>
+    <div id="list-base"></div>
+  </section>
+
+  <section id="view-historico" hidden>
+    <input class="search" id="hist-search" type="search" placeholder="Buscar no histórico…" aria-label="Buscar no histórico">
+    <div class="filters">
+      <button data-day="hoje" class="sel">Hoje</button>
+      <button data-day="ontem">Ontem</button>
+      <button data-day="data">Escolher data</button>
+      <button data-day="tudo">Tudo</button>
+    </div>
+    <input type="date" id="hist-date" hidden>
+    <div class="card" id="hist-list"></div>
+  </section>
+
+  <section id="view-relatorio" hidden>
+    <div class="card">
+      <div class="name">Relatório do turno</div>
+      <div class="meta" id="report-meta"></div>
+      <div id="report-body"></div>
+      <h2>Saídas por hora (hoje)</h2>
+      <div class="chart" id="chart"></div>
+      <div class="chart-labels" id="chart-labels"></div>
+      <div class="sig"><div>Quem entrega o turno</div><div>Quem recebe o turno</div></div>
+    </div>
+    <button class="btn-main" id="btn-print">Imprimir relatório</button>
+    <button class="btn-soft" id="btn-whats">Copiar resumo para WhatsApp</button>
+    <button class="btn-soft" id="btn-csv">Exportar histórico em CSV</button>
+  </section>
+
+  <section id="view-config" hidden>
+    <div class="card">
+      <div class="name">Semáforo de tempo fora</div>
+      <label for="lim-verde">Verde abaixo de (horas)</label>
+      <input id="lim-verde" type="number" min="0.25" step="0.25">
+      <label for="lim-amarelo">Amarelo até (horas)</label>
+      <input id="lim-amarelo" type="number" min="0.5" step="0.25">
+      <button class="btn-main" id="btn-limits">Salvar limites</button>
+    </div>
+    <div class="card">
+      <div class="name">Veículos</div>
+      <div id="config-vehicles"></div>
+      <button class="btn-main" id="btn-add-vehicle">Adicionar veículo</button>
+    </div>
+    <div class="card">
+      <div class="name">Preferências</div>
+      <label for="theme">Tema</label>
+      <select id="theme"><option value="system">Automático (segue o celular)</option><option value="light">Claro</option><option value="dark">Escuro</option></select>
+      <label><input type="checkbox" id="opt-sound" style="width:auto"> Som discreto ao registrar</label>
+      <label><input type="checkbox" id="opt-vibrate" style="width:auto"> Vibrar ao registrar</label>
+      <button class="btn-main" id="btn-prefs">Salvar preferências</button>
+    </div>
+    <div class="card">
+      <div class="name">PIN das ações sensíveis</div>
+      <p class="meta">Editar/remover veículo, restaurar backup e apagar dados pedem este PIN.</p>
+      <button class="btn-soft" id="btn-pin">Criar ou trocar PIN</button>
+    </div>
+    <div class="card">
+      <div class="name">Backup</div>
+      <button class="btn-soft" id="btn-backup">Exportar backup (JSON)</button>
+      <label for="file-restore">Restaurar backup</label>
+      <input type="file" id="file-restore" accept="application/json,.json">
+      <button class="btn-danger" id="btn-clear">Apagar todos os dados</button>
+    </div>
+    <div class="card">
+      <div class="name">Instalar no celular</div>
+      <p class="meta">No menu do navegador, toque em “Adicionar à tela inicial”. Depois da primeira abertura, o app funciona offline.</p>
+    </div>
+  </section>
+
+  <footer>Ferramenta genérica e independente • Feito por @usa.developer — aprendendo a criar soluções com IA<br>Os veículos “Exemplo” são fictícios e editáveis.</footer>
+</main>
+
+<nav class="tabs">
+  <button data-view="painel" class="active">Painel</button>
+  <button data-view="historico">Histórico</button>
+  <button data-view="relatorio">Relatório</button>
+  <button data-view="config">Configurações</button>
+</nav>
+
+<div class="modal-back" id="modal-back"><div class="modal" id="modal"></div></div>
+<div class="toast" id="toast"><span id="toast-text"></span><button id="toast-undo">Desfazer</button></div>
+
+<script id="logic">
+// ===== Regras puras do Controle de Portaria (testáveis) =====
+function cleanOptional(v){const t=String(v||"").trim();return t||undefined}
+function getOpenMovement(state,vehicleId){return state.movements.find(m=>m.vehicleId===vehicleId&&!m.returnedAt)}
+function registerDeparture(state,input){
+  const vehicle=state.vehicles.find(v=>v.id===input.vehicleId);
+  if(!vehicle) throw new Error("Veículo não encontrado.");
+  if(getOpenMovement(state,input.vehicleId)) throw new Error("Este veículo já está fora.");
+  const plate=cleanOptional(input.plate)||vehicle.plate;
+  const movement={id:input.id,vehicleId:vehicle.id,vehicleName:vehicle.name,departedAt:input.now};
+  if(plate) movement.plate=plate;
+  const driver=cleanOptional(input.driver); if(driver) movement.driver=driver;
+  const destination=cleanOptional(input.destination); if(destination) movement.destination=destination;
+  return {...state,
+    vehicles:state.vehicles.map(v=>v.id===vehicle.id&&!v.plate&&plate?{...v,plate}:v),
+    movements:[movement,...state.movements]};
+}
+function registerReturn(state,vehicleId,now){
+  const open=getOpenMovement(state,vehicleId);
+  if(!open) throw new Error("Este veículo não possui uma saída aberta.");
+  if(new Date(now).getTime()<new Date(open.departedAt).getTime()) throw new Error("O retorno não pode ser anterior à saída.");
+  return {...state,movements:state.movements.map(m=>m.id===open.id?{...m,returnedAt:now}:m)};
+}
+function undoMovement(state,movementId){
+  const movement=state.movements.find(m=>m.id===movementId);
+  if(!movement) throw new Error("Este movimento não está mais disponível para desfazer.");
+  if(movement.returnedAt) return {...state,movements:state.movements.map(m=>{if(m.id!==movementId) return m;const copy={...m};delete copy.returnedAt;return copy})};
+  return {...state,movements:state.movements.filter(m=>m.id!==movementId)};
+}
+function removeVehicle(state,id){
+  if(getOpenMovement(state,id)) throw new Error("Registre o retorno antes de remover este veículo.");
+  if(!state.vehicles.some(v=>v.id===id)) throw new Error("Veículo não encontrado.");
+  return {...state,vehicles:state.vehicles.filter(v=>v.id!==id)};
+}
+function getTimeLevel(departedAt,nowMs,settings){
+  const elapsedHours=Math.max(0,(nowMs-new Date(departedAt).getTime())/3600000);
+  if(elapsedHours<settings.greenLimitHours) return "green";
+  if(elapsedHours<=settings.yellowLimitHours) return "yellow";
+  return "red";
+}
+function formatDuration(ms){
+  const totalMinutes=Math.max(0,Math.floor(ms/60000));
+  const hours=Math.floor(totalMinutes/60), minutes=totalMinutes%60;
+  return hours>0?hours+"h "+String(minutes).padStart(2,"0")+"min":minutes+"min";
+}
+function authorizeSensitive(settings,pin){
+  if(!settings.pin) throw new Error("Crie um PIN nas Configurações antes desta ação.");
+  if(settings.pin!==pin) throw new Error("PIN incorreto. Nenhuma alteração foi feita.");
+}
+function validateNewPin(pin,confirmation){
+  if(!/^\d{4,8}$/.test(pin)) throw new Error("Use um PIN de 4 a 8 números.");
+  if(pin!==confirmation) throw new Error("Os PINs não coincidem.");
+  return pin;
+}
+function validateBackup(data){
+  if(!data||data.version!==1||!Array.isArray(data.vehicles)||!Array.isArray(data.movements)||!data.settings) throw new Error("Arquivo de backup inválido.");
+  return data;
+}
+</script>
+<script>
+// ===== Interface =====
+const STORAGE_KEY="controle-portaria-v2";
+const DESTINOS=["Ocorrência","Oficina","Abastecimento","Administrativo"];
+function demoState(){return {version:1,vehicles:[
+ {id:"exemplo-01",name:"Viatura Exemplo 01",plate:"ABC1D23",createdAt:"2026-01-01T12:00:00.000Z"},
+ {id:"exemplo-02",name:"Veículo Exemplo 02",plate:"FIC2E34",createdAt:"2026-01-01T12:01:00.000Z"},
+ {id:"exemplo-03",name:"Viatura Exemplo 03",plate:"EXM3P45",createdAt:"2026-01-01T12:02:00.000Z"}],
+ movements:[],settings:{greenLimitHours:1,yellowLimitHours:4,theme:"system",soundEnabled:true,vibrationEnabled:true},shiftOfficer:""}}
+function load(){try{const raw=localStorage.getItem(STORAGE_KEY);if(raw){const s=JSON.parse(raw);if(s&&s.version===1) return s}}catch(e){} return demoState()}
+let state=load();
+function save(){localStorage.setItem(STORAGE_KEY,JSON.stringify(state))}
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmtTime=iso=>new Date(iso).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"});
+const fmtDate=iso=>new Date(iso).toLocaleDateString("pt-BR");
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+let locked=false, undoTimer=null, lastMovementId=null, histDay="hoje";
+
+function feedback(){
+  if(state.settings.vibrationEnabled&&navigator.vibrate) navigator.vibrate(60);
+  if(state.settings.soundEnabled){try{const ctx=new (window.AudioContext||window.webkitAudioContext)();const o=ctx.createOscillator(),g=ctx.createGain();o.frequency.value=660;g.gain.value=0.06;o.connect(g);g.connect(ctx.destination);o.start();o.stop(ctx.currentTime+0.12)}catch(e){}}
+}
+function applyTheme(){const t=state.settings.theme;if(t==="system") document.documentElement.removeAttribute("data-theme");else document.documentElement.dataset.theme=t}
+function levelLabel(l){return l==="green"?"🟢 Dentro do tempo":l==="yellow"?"🟡 Atenção ao tempo":"🔴 Tempo excedido"}
+
+function render(){
+  applyTheme();
+  const q=$("search").value.trim().toLowerCase();
+  const now=Date.now();
+  const fora=[],base=[];
+  for(const v of state.vehicles){
+    if(q&&!(v.name.toLowerCase().includes(q)||(v.plate||"").toLowerCase().includes(q))) continue;
+    const open=getOpenMovement(state,v.id);
+    (open?fora:base).push({v,open});
+  }
+  $("count-fora").textContent=state.vehicles.filter(v=>getOpenMovement(state,v.id)).length;
+  $("count-base").textContent=state.vehicles.length-$("count-fora").textContent;
+  $("list-fora").innerHTML=fora.length?fora.map(({v,open})=>{
+    const level=getTimeLevel(open.departedAt,now,state.settings);
+    return `<div class="card"><div class="row"><div><div class="name">${esc(v.name)}</div><div class="meta">${esc(v.plate||"Sem placa")} • saiu às ${fmtTime(open.departedAt)}${open.destination?" • "+esc(open.destination):""}${open.driver?" • "+esc(open.driver):""}</div></div><span class="badge ${level}">${levelLabel(level)}</span></div><div class="elapsed">Fora há ${formatDuration(now-new Date(open.departedAt).getTime())}</div><button class="btn-main" data-return="${v.id}">Registrar retorno</button></div>`}).join(""):'<div class="empty">Nenhum veículo fora agora.</div>';
+  $("list-base").innerHTML=base.length?base.map(({v})=>`<div class="card"><div class="row"><div><div class="name">${esc(v.name)}</div><div class="meta">${esc(v.plate||"Sem placa")}</div></div><span class="badge base">Na base</span></div><button class="btn-main" data-depart="${v.id}">Registrar saída</button></div>`).join(""):'<div class="empty">Nenhum veículo na base.</div>';
+  document.querySelectorAll("[data-depart]").forEach(b=>b.onclick=()=>openDeparture(b.dataset.depart));
+  document.querySelectorAll("[data-return]").forEach(b=>b.onclick=()=>openReturn(b.dataset.return));
+  renderHistory(); renderReport(); renderConfig();
+}
+function dayKey(iso){const d=new Date(iso);return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")}
+function renderHistory(){
+  const q=$("hist-search").value.trim().toLowerCase();
+  const today=dayKey(new Date().toISOString());
+  const yest=dayKey(new Date(Date.now()-86400000).toISOString());
+  let items=[...state.movements].sort((a,b)=>new Date(b.departedAt)-new Date(a.departedAt));
+  if(histDay==="hoje") items=items.filter(m=>dayKey(m.departedAt)===today);
+  if(histDay==="ontem") items=items.filter(m=>dayKey(m.departedAt)===yest);
+  if(histDay==="data"&&$("hist-date").value) items=items.filter(m=>dayKey(m.departedAt)===$("hist-date").value);
+  if(q) items=items.filter(m=>(m.vehicleName+" "+(m.plate||"")+" "+(m.destination||"")+" "+(m.driver||"")).toLowerCase().includes(q));
+  $("hist-list").innerHTML=items.length?items.map(m=>`<div class="hist-item"><b>${esc(m.vehicleName)}</b> ${m.plate?"• "+esc(m.plate):""}<div class="meta">${fmtDate(m.departedAt)} • saída ${fmtTime(m.departedAt)}${m.destination?" • "+esc(m.destination):""}${m.driver?" • "+esc(m.driver):""}<br>${m.returnedAt?"retorno "+fmtTime(m.returnedAt)+" • duração "+formatDuration(new Date(m.returnedAt)-new Date(m.departedAt)):"<b>ainda fora</b> • "+formatDuration(Date.now()-new Date(m.departedAt))}</div></div>`).join(""):'<div class="empty">Nenhum movimento neste filtro.</div>';
+}
+function todayMovements(){const t=dayKey(new Date().toISOString());return state.movements.filter(m=>dayKey(m.departedAt)===t)}
+function renderReport(){
+  const items=todayMovements();
+  const fora=state.vehicles.filter(v=>getOpenMovement(state,v.id));
+  $("report-meta").textContent="Hoje, "+new Date().toLocaleDateString("pt-BR")+" • "+items.length+" saída(s) • "+fora.length+" veículo(s) fora agora";
+  $("report-body").innerHTML=(items.length?items.map(m=>`<div class="hist-item"><b>${esc(m.vehicleName)}</b> ${m.plate?"• "+esc(m.plate):""}<div class="meta">saída ${fmtTime(m.departedAt)}${m.destination?" • "+esc(m.destination):""} • ${m.returnedAt?"retorno "+fmtTime(m.returnedAt)+" ("+formatDuration(new Date(m.returnedAt)-new Date(m.departedAt))+")":"ainda fora"}</div></div>`).join(""):'<div class="empty">Nenhuma saída hoje ainda.</div>');
+  const hours=Array(24).fill(0); items.forEach(m=>hours[new Date(m.departedAt).getHours()]++);
+  const max=Math.max(1,...hours);
+  $("chart").innerHTML=hours.map(h=>`<div style="height:${Math.max(3,h/max*100)}%" title="${h}"></div>`).join("");
+  $("chart-labels").innerHTML=hours.map((_,h)=>`<span>${h%3===0?h+"h":""}</span>`).join("");
+}
+function renderConfig(){
+  $("lim-verde").value=state.settings.greenLimitHours; $("lim-amarelo").value=state.settings.yellowLimitHours;
+  $("theme").value=state.settings.theme; $("opt-sound").checked=!!state.settings.soundEnabled; $("opt-vibrate").checked=!!state.settings.vibrationEnabled;
+  $("config-vehicles").innerHTML=state.vehicles.length?state.vehicles.map(v=>`<div class="hist-item"><b>${esc(v.name)}</b> <span class="meta">${esc(v.plate||"Sem placa")}${getOpenMovement(state,v.id)?" • fora agora":""}</span><div style="margin-top:6px;display:flex;gap:8px"><button class="btn-soft btn-small" data-edit="${v.id}">Editar</button><button class="btn-soft btn-small" data-remove="${v.id}">Remover</button></div></div>`).join(""):'<div class="empty">Nenhum veículo cadastrado.</div>';
+  document.querySelectorAll("[data-edit]").forEach(b=>b.onclick=()=>sensitive(()=>openVehicleForm(b.dataset.edit)));
+  document.querySelectorAll("[data-remove]").forEach(b=>b.onclick=()=>sensitive(()=>{try{state=removeVehicle(state,b.dataset.remove);save();render()}catch(e){alert(e.message)}}));
+}
+// ===== Modais =====
+function openModal(html){$("modal").innerHTML=html;$("modal-back").classList.add("open")}
+function closeModal(){$("modal-back").classList.remove("open")}
+$("modal-back").addEventListener("click",e=>{if(e.target===$("modal-back")) closeModal()});
+function lockBtn(btn){locked=true;btn.disabled=true;setTimeout(()=>{locked=false;btn.disabled=false},1000)}
+function showUndo(movementId,text){
+  lastMovementId=movementId; $("toast-text").textContent=text; $("toast").classList.add("show");
+  clearTimeout(undoTimer); undoTimer=setTimeout(()=>$("toast").classList.remove("show"),10000);
+}
+$("toast-undo").onclick=()=>{try{state=undoMovement(state,lastMovementId);save();render()}catch(e){alert(e.message)}$("toast").classList.remove("show")};
+
+function openDeparture(vehicleId){
+  const v=state.vehicles.find(x=>x.id===vehicleId); if(!v) return;
+  let destino="";
+  openModal(`<h3>Registrar saída</h3><p>${esc(v.name)}${v.plate?" • placa "+esc(v.plate):""}</p>
+  <label>Destino rápido</label><div class="chips">${DESTINOS.map(d=>`<button type="button" data-dest="${d}">${d}</button>`).join("")}</div>
+  <label for="f-destino">Destino (opcional)</label><input id="f-destino" placeholder="Ex.: Oficina central">
+  <label for="f-motorista">Motorista (opcional)</label><input id="f-motorista" placeholder="Nome do motorista">
+  ${v.plate?"":'<label for="f-placa">Placa (opcional)</label><input id="f-placa" placeholder="ABC1D23">'}
+  <button class="btn-main" id="f-confirm">Conferir e registrar</button><button class="btn-soft" onclick="document.getElementById('modal-back').classList.remove('open')">Cancelar</button>`);
+  document.querySelectorAll("[data-dest]").forEach(b=>b.onclick=()=>{destino=b.dataset.dest;$("f-destino").value=destino;document.querySelectorAll("[data-dest]").forEach(x=>x.classList.toggle("sel",x===b))});
+  $("f-confirm").onclick=()=>{
+    const destination=$("f-destino").value, driver=$("f-motorista").value, plate=v.plate||($("f-placa")?$("f-placa").value:"");
+    openModal(`<h3>Confirmar saída?</h3><p><b>${esc(v.name)}</b>${plate?" • placa <b>"+esc(plate.toUpperCase())+"</b>":""}${destination?"<br>Destino: "+esc(destination):""}${driver?"<br>Motorista: "+esc(driver):""}<br>Horário: ${fmtTime(new Date().toISOString())}</p>
+    <button class="btn-main" id="f-yes">Sim, registrar saída</button><button class="btn-soft" id="f-no">Voltar</button>`);
+    $("f-no").onclick=()=>openDeparture(vehicleId);
+    $("f-yes").onclick=e=>{if(locked) return; lockBtn(e.target);
+      try{const id=uid();state=registerDeparture(state,{vehicleId,destination,driver,plate,now:new Date().toISOString(),id});save();closeModal();render();feedback();showUndo(id,"Saída registrada: "+v.name)}catch(err){alert(err.message)}};
+  };
+}
+function openReturn(vehicleId){
+  const v=state.vehicles.find(x=>x.id===vehicleId); const open=getOpenMovement(state,vehicleId); if(!v||!open) return;
+  const dur=formatDuration(Date.now()-new Date(open.departedAt).getTime());
+  openModal(`<h3>Confirmar retorno?</h3><p><b>${esc(v.name)}</b>${v.plate?" • placa <b>"+esc(v.plate)+"</b>":""}<br>Saiu às ${fmtTime(open.departedAt)} • fora há ${dur}</p>
+  <button class="btn-main" id="r-yes">Sim, registrar retorno</button><button class="btn-soft" onclick="document.getElementById('modal-back').classList.remove('open')">Cancelar</button>`);
+  $("r-yes").onclick=e=>{if(locked) return; lockBtn(e.target);
+    try{state=registerReturn(state,vehicleId,new Date().toISOString());save();closeModal();render();feedback();showUndo(open.id,"Retorno registrado: "+v.name+" ("+dur+")")}catch(err){alert(err.message)}};
+}
+function sensitive(action){
+  if(!state.settings.pin){openPinForm(()=>sensitive(action));return}
+  openModal(`<h3>PIN necessário</h3><p>Digite o PIN para continuar.</p><label for="pin-in">PIN</label><input id="pin-in" type="password" inputmode="numeric" autocomplete="off"><button class="btn-main" id="pin-ok">Continuar</button><button class="btn-soft" onclick="document.getElementById('modal-back').classList.remove('open')">Cancelar</button>`);
+  $("pin-ok").onclick=()=>{try{authorizeSensitive(state.settings,$("pin-in").value);closeModal();action()}catch(e){alert(e.message)}};
+}
+function openPinForm(after){
+  openModal(`<h3>${state.settings.pin?"Trocar PIN":"Criar PIN"}</h3><p>4 a 8 números. Guarde bem: sem o PIN, ações sensíveis ficam bloqueadas.</p><label for="pin-new">Novo PIN</label><input id="pin-new" type="password" inputmode="numeric"><label for="pin-conf">Repita o PIN</label><input id="pin-conf" type="password" inputmode="numeric"><button class="btn-main" id="pin-save">Salvar PIN</button><button class="btn-soft" onclick="document.getElementById('modal-back').classList.remove('open')">Cancelar</button>`);
+  $("pin-save").onclick=()=>{try{state.settings.pin=validateNewPin($("pin-new").value,$("pin-conf").value);save();closeModal();alert("PIN salvo.");if(after) after()}catch(e){alert(e.message)}};
+}
+function openVehicleForm(editId){
+  const v=editId?state.vehicles.find(x=>x.id===editId):null;
+  openModal(`<h3>${v?"Editar veículo":"Adicionar veículo"}</h3><label for="v-name">Nome</label><input id="v-name" value="${v?esc(v.name):""}" placeholder="Ex.: Viatura 01"><label for="v-plate">Placa (opcional)</label><input id="v-plate" value="${v?esc(v.plate||""):""}" placeholder="ABC1D23"><button class="btn-main" id="v-save">Salvar</button><button class="btn-soft" onclick="document.getElementById('modal-back').classList.remove('open')">Cancelar</button>`);
+  $("v-save").onclick=()=>{const name=$("v-name").value.trim();if(!name){alert("Informe o nome do veículo.");return}
+    const plate=cleanOptional($("v-plate").value)?.toUpperCase();
+    if(v){state.vehicles=state.vehicles.map(x=>x.id===v.id?{id:x.id,name,createdAt:x.createdAt,...(plate?{plate}:{})}:x)}
+    else state.vehicles.push({id:uid(),name,createdAt:new Date().toISOString(),...(plate?{plate}:{})});
+    save();closeModal();render()};
+}
+// ===== Ações =====
+document.querySelectorAll("nav.tabs button").forEach(b=>b.onclick=()=>{
+  document.querySelectorAll("nav.tabs button").forEach(x=>x.classList.toggle("active",x===b));
+  ["painel","historico","relatorio","config"].forEach(name=>$("view-"+name).hidden=name!==b.dataset.view); render();
+});
+$("search").addEventListener("input",render);
+$("hist-search").addEventListener("input",renderHistory);
+document.querySelectorAll("[data-day]").forEach(b=>b.onclick=()=>{histDay=b.dataset.day;document.querySelectorAll("[data-day]").forEach(x=>x.classList.toggle("sel",x===b));$("hist-date").hidden=histDay!=="data";renderHistory()});
+$("hist-date").addEventListener("change",renderHistory);
+$("btn-print").onclick=()=>window.print();
+$("btn-whats").onclick=async()=>{
+  const items=todayMovements(); const fora=state.vehicles.filter(v=>getOpenMovement(state,v.id));
+  const lines=["🚗 Resumo do turno — "+new Date().toLocaleDateString("pt-BR"),"Saídas hoje: "+items.length+" • Fora agora: "+fora.length,""];
+  items.forEach(m=>lines.push("• "+m.vehicleName+(m.plate?" ("+m.plate+")":"")+" — saída "+fmtTime(m.departedAt)+(m.destination?" → "+m.destination:"")+(m.returnedAt?" • retorno "+fmtTime(m.returnedAt)+" ("+formatDuration(new Date(m.returnedAt)-new Date(m.departedAt))+")":" • ainda fora")));
+  try{await navigator.clipboard.writeText(lines.join("\n"));alert("Resumo copiado. Cole no WhatsApp.")}catch(e){alert(lines.join("\n"))}
+};
+function download(name,content,type){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([content],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)}
+$("btn-csv").onclick=()=>{
+  const head="veiculo;placa;motorista;destino;saida;retorno;duracao\n";
+  const rows=state.movements.map(m=>[m.vehicleName,m.plate||"",m.driver||"",m.destination||"",new Date(m.departedAt).toLocaleString("pt-BR"),m.returnedAt?new Date(m.returnedAt).toLocaleString("pt-BR"):"",m.returnedAt?formatDuration(new Date(m.returnedAt)-new Date(m.departedAt)):""].map(x=>'"'+String(x).replace(/"/g,'""')+'"').join(";")).join("\n");
+  download("historico-portaria.csv","\ufeff"+head+rows,"text/csv;charset=utf-8");
+};
+$("btn-limits").onclick=()=>{const g=parseFloat($("lim-verde").value),y=parseFloat($("lim-amarelo").value);
+  if(!(g>0)||!(y>g)){alert("O limite amarelo precisa ser maior que o verde.");return}
+  state.settings.greenLimitHours=g;state.settings.yellowLimitHours=y;save();render();alert("Limites salvos.")};
+$("btn-prefs").onclick=()=>{state.settings.theme=$("theme").value;state.settings.soundEnabled=$("opt-sound").checked;state.settings.vibrationEnabled=$("opt-vibrate").checked;save();render();alert("Preferências salvas.")};
+$("btn-add-vehicle").onclick=()=>openVehicleForm(null);
+$("btn-pin").onclick=()=>state.settings.pin?sensitive(()=>openPinForm(null)):openPinForm(null);
+$("btn-backup").onclick=()=>download("backup-portaria.json",JSON.stringify(state,null,2),"application/json");
+$("file-restore").addEventListener("change",e=>{const f=e.target.files[0];if(!f) return;
+  f.text().then(text=>{let data;try{data=validateBackup(JSON.parse(text))}catch(err){alert(err.message);return}
+    sensitive(()=>{if(confirm("Restaurar este backup? Os dados atuais serão substituídos.")){state=data;save();render();alert("Backup restaurado.")}})});
+  e.target.value="";
+});
+$("btn-clear").onclick=()=>sensitive(()=>{if(confirm("Apagar TODOS os dados deste aparelho?")&&confirm("Última confirmação: veículos, histórico e PIN serão apagados.")){state={version:1,vehicles:[],movements:[],settings:{greenLimitHours:1,yellowLimitHours:4,theme:"system",soundEnabled:true,vibrationEnabled:true},shiftOfficer:""};save();render();alert("Dados apagados.")}});
+setInterval(()=>{if(!$("view-painel").hidden) render()},30000);
+save(); render();
+</script>
+</body>
+</html>
